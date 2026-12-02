@@ -361,3 +361,7 @@ body[data-view="bottom"] #split-read { display: block; top: auto; bottom: -4px; 
 .dlg-btns button { font: inherit; border-radius: .5em; padding: .45em 1.1em; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
 .dlg-btns .dlg-ok { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .dlg-btns .dlg-ok.danger { background: var(--danger); border-color: var(--danger); }
+.read:focus { outline: none; }
+.set-row { display: flex; align-items: center; gap: .7em; margin-top: .4em; }
+.set-row button { font: inherit; font-size: .9em; border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: .4em; padding: .3em .8em; cursor: pointer; }
+#alias-text { width: 100%; box-sizing: border-box; }

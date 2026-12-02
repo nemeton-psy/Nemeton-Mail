@@ -51,6 +51,26 @@ function fillSigUI() {
 }
 $("btn-settings").addEventListener("click", fillSigUI);
 
+/* ---------- Absenderadressen (Aliasse) in den Einstellungen ---------- */
+function fillAliasUI() {
+  if (!S.acc) return;
+  $("alias-text").value = (S.acc.aliases || []).join("\n");
+  $("alias-info").textContent = (S.acc.aliases || []).length ? `${(S.acc.aliases || []).length} gespeichert` : "";
+}
+$("btn-settings").addEventListener("click", fillAliasUI);
+$("alias-save").onclick = async () => {
+  const parts = $("alias-text").value.split(/[\s,;]+/).map((x) => x.trim().replace(/^<|>$/g, "").toLowerCase()).filter(Boolean);
+  const bad = parts.filter((a) => !validAddr(a));
+  const good = [...new Set(parts.filter(validAddr))].filter((a) => a !== S.acc.email.toLowerCase());
+  if (bad.length) { toast("Diese Adressen sehen nicht richtig aus: " + bad.join(", "), true); return; }
+  try {
+    await invoke("save_identity", { name: S.acc.name || "", aliases: good });
+    S.acc = await invoke("get_account");
+    fillAliasUI(); fillSigUI();
+    toast(good.length === 1 ? "1 Absenderadresse gespeichert." : `${good.length} Absenderadressen gespeichert.`);
+  } catch (err) { toast(String(err), true); }
+};
+
 /* ---------- Adressbuch (Vorschläge beim Tippen) ---------- */
 function knownAddresses() {
   let saved = [];
@@ -342,6 +362,7 @@ function openCompose(kind, msg) {
     if (sel.value === "+") { $("c-alias").hidden = false; $("c-alias-in").focus(); sel.value = from; }
     else { from = sel.value; store("lastFrom", from); setSig(); }
   };
+  $("c-alias-in").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("c-alias-ok").click(); } });
   $("c-alias-ok").onclick = async () => {
     const v = $("c-alias-in").value.trim().toLowerCase();
     if (!validAddr(v)) { toast("Bitte eine vollständige E-Mail-Adresse eingeben.", true); return; }

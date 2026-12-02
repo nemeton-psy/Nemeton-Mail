@@ -24,6 +24,8 @@ struct AppState {
     /// Zweite Verbindung für den Abgleich im Hintergrund (Ordnerzahlen,
     /// neue Mails). So muss Löschen oder Verschieben nie darauf warten.
     bg: Mutex<Option<MailClient>>,
+    /// Fensterlage und wann sie zuletzt gespeichert wurde.
+    win: Mutex<Option<(WinState, std::time::Instant)>>,
     /// Zuletzt gewählter Ordner beim Sichern von Anhängen.
     save_dir: Mutex<Option<PathBuf>>,
 }
@@ -537,9 +539,85 @@ async fn search(app: tauri::AppHandle, query: String, folder: Option<String>) ->
     blocking(app, move |c| c.search(&query, folder.as_deref())).await
 }
 
-fn window_flags() -> tauri_plugin_window_state::StateFlags {
-    use tauri_plugin_window_state::StateFlags;
-    StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN
+/// Gemerkte Fensterlage. Die Position wird in Bildschirmpunkten gespeichert,
+/// die Größe in „logischen“ Punkten – so stimmt sie auch, wenn der Bildschirm
+/// eine andere Vergrößerung hat (z.B. 5K-Monitor gegenüber Laptop-Display).
+#[derive(Serialize, Deserialize, Clone, Copy, Default)]
+struct WinState {
+    x: i32,
+    y: i32,
+    w: f64,
+    h: f64,
+    max: bool,
+}
+
+fn win_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_config_dir().ok()?;
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir.join("fenster.json"))
+}
+
+fn restore_window(app: &tauri::AppHandle, w: &tauri::WebviewWindow) {
+    let Some(st) = win_path(app)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|t| serde_json::from_str::<WinState>(&t).ok())
+    else {
+        return;
+    };
+    // Nur auf einen Bildschirm setzen, den es noch gibt.
+    let on_screen = w.available_monitors().unwrap_or_default().iter().any(|m| {
+        let (p, z) = (m.position(), m.size());
+        st.x + 40 >= p.x && st.x + 40 < p.x + z.width as i32 && st.y + 10 >= p.y && st.y + 10 < p.y + z.height as i32
+    });
+    if on_screen {
+        let _ = w.set_position(tauri::PhysicalPosition::new(st.x, st.y));
+    }
+    if st.w >= 640.0 && st.h >= 480.0 {
+        // Erst nach dem Verschieben setzen: dann gilt die Vergrößerung des Zielbildschirms.
+        let _ = w.set_size(tauri::LogicalSize::new(st.w, st.h));
+    }
+    if st.max {
+        let _ = w.maximize();
+    }
+    if let Ok(mut g) = app.state::<AppState>().win.lock() {
+        *g = Some((st, std::time::Instant::now()));
+    }
+}
+
+fn remember_window(app: &tauri::AppHandle, force: bool) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    if w.is_minimized().unwrap_or(false) || w.is_fullscreen().unwrap_or(false) {
+        return;
+    }
+    // Auf dem Mac meldet ein sehr großes Fenster sich oft als „maximiert“;
+    // dort deshalb immer die echte Größe merken.
+    let max = !cfg!(target_os = "macos") && w.is_maximized().unwrap_or(false);
+    let state = app.state::<AppState>();
+    let Ok(mut g) = state.win.lock() else { return };
+    let mut st = g.map(|(s, _)| s).unwrap_or_default();
+    st.max = max;
+    if !max {
+        let scale = w.scale_factor().unwrap_or(1.0);
+        if let (Ok(p), Ok(z)) = (w.outer_position(), w.inner_size()) {
+            st.x = p.x;
+            st.y = p.y;
+            st.w = z.width as f64 / scale;
+            st.h = z.height as f64 / scale;
+        }
+    }
+    let last = g.map(|(_, t)| t);
+    let due = force || last.map(|t| t.elapsed().as_millis() > 800).unwrap_or(true);
+    *g = Some((st, if due { std::time::Instant::now() } else { last.unwrap() }));
+    drop(g);
+    if due {
+        save_window(app, st);
+    }
+}
+
+fn save_window(app: &tauri::AppHandle, st: WinState) {
+    if let Some(p) = win_path(app) {
+        let _ = std::fs::write(p, serde_json::to_string(&st).unwrap_or_default());
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -547,8 +625,6 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        // Fenstergröße, Position und Bildschirm merken und beim Start wiederherstellen.
-        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(window_flags()).build())
         .manage(AppState::default())
         .setup(|app| {
             // Das Hauptfenster wird hier gebaut, damit Links aus Mails nie im
@@ -571,9 +647,15 @@ pub fn run() {
                     false
                 })
                 .build()?;
+            // Fenstergröße, Position und Bildschirm merken und wiederherstellen.
             if let Some(w) = app.get_webview_window("main") {
-                use tauri_plugin_window_state::WindowExt;
-                let _ = w.restore_state(window_flags());
+                restore_window(app.handle(), &w);
+                let h = app.handle().clone();
+                w.on_window_event(move |e| match e {
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => remember_window(&h, false),
+                    tauri::WindowEvent::CloseRequested { .. } => remember_window(&h, true),
+                    _ => {}
+                });
             }
             Ok(())
         })
@@ -602,7 +684,18 @@ pub fn run() {
             rename_folder,
             delete_folder
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
+        .map(|app| {
+            app.run(|h, e| {
+                // Beim Beenden (auch Cmd+Q) die letzte Fensterlage sicher speichern.
+                if let tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit = e {
+                    let st = h.state::<AppState>().win.lock().ok().and_then(|g| g.map(|(s, _)| s));
+                    if let Some(st) = st {
+                        save_window(h, st);
+                    }
+                }
+            })
+        })
         .expect("Nemeton Mail konnte nicht starten");
 }
 

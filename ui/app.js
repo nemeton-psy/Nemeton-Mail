@@ -807,10 +807,38 @@ function fitMail() {
   doc.body.style.zoom = String(scale);
   const avail = doc.documentElement.clientWidth;
   const need = doc.documentElement.scrollWidth;
-  if (need > avail + 1) {
-    doc.body.style.zoom = String(Math.max(0.3, scale * (avail / need)));
-  }
+  let fit = scale;
+  if (need > avail + 1) fit = Math.max(0.3, scale * (avail / need));
+  // Eigene Vergrößerung der Mail (Cmd/Strg + Plus/Minus/0, wie im Browser)
+  doc.body.style.zoom = String(fit * mailZoom());
 }
+
+/* ---------- Mail vergrößern (nur der Inhalt, nicht die App) ---------- */
+const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.2, 1.33, 1.5, 1.7, 2, 2.4, 3];
+function mailZoom() { const z = Number(load("mailZoom")); return z > 0 ? z : 1; }
+function setMailZoom(dir) {
+  const cur = mailZoom();
+  let z = 1;
+  if (dir > 0) z = ZOOMS.find((v) => v > cur + 0.001) || ZOOMS[ZOOMS.length - 1];
+  else if (dir < 0) z = [...ZOOMS].reverse().find((v) => v < cur - 0.001) || ZOOMS[0];
+  store("mailZoom", String(z));
+  fitMail();
+  toast(`Mail-Größe: ${Math.round(z * 100)} %` + (z === 1 ? "" : " (zurück mit Cmd/Strg + 0)"));
+}
+document.addEventListener("keydown", (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || !readFrame() || S.compose) return;
+  const k = e.key;
+  const dir = k === "+" || k === "=" || e.code === "NumpadAdd" ? 1 : k === "-" || e.code === "NumpadSubtract" ? -1 : k === "0" || e.code === "Numpad0" ? 0 : null;
+  if (dir === null) return;
+  e.preventDefault(); e.stopPropagation();
+  setMailZoom(dir);
+}, true);
+// Cmd/Strg + Mausrad über der Mail
+$("read").addEventListener("wheel", (e) => {
+  if (!(e.metaKey || e.ctrlKey) || !readFrame() || S.compose) return;
+  e.preventDefault();
+  setMailZoom(e.deltaY < 0 ? 1 : -1);
+}, { passive: false });
 if (window.ResizeObserver) new ResizeObserver(() => fitMail()).observe($("read"));
 
 function closeMail() {
@@ -1080,7 +1108,11 @@ document.addEventListener("keydown", (e) => {
 const readFrame = () => document.querySelector("#read .read-body iframe");
 function reclaimFocus() {
   const a = document.activeElement;
-  if (a && a.tagName === "IFRAME" && a === readFrame() && !S.compose) $("mails").focus({ preventScroll: true });
+  if (!a || a.tagName !== "IFRAME" || a !== readFrame() || S.compose) return;
+  // Bei „über die ganze Fläche“ ist die Liste versteckt – dann den Lesebereich selbst.
+  const list = $("mails");
+  if (list.offsetParent) list.focus({ preventScroll: true });
+  else { const r = $("read"); r.tabIndex = -1; r.focus({ preventScroll: true }); }
 }
 addEventListener("blur", () => setTimeout(reclaimFocus, 0));
 setInterval(() => { if (document.hasFocus()) reclaimFocus(); }, 400);
