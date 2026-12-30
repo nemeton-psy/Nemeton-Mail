@@ -87,6 +87,14 @@ fn build(m: &Outgoing, id: &str, date: SystemTime, keep_bcc: bool) -> Result<Mes
     b.multipart(body).map_err(|e| format!("Mail konnte nicht erstellt werden: {e}"))
 }
 
+/// Baut einen Entwurf (mit Blindkopie-Zeile) zum Ablegen in „Entwürfe“.
+/// Gibt die Mail und ihre Kennung zurück.
+pub fn draft(m: &Outgoing) -> Result<(Vec<u8>, String), String> {
+    let id = new_message_id(&m.from);
+    let msg = build(m, &id, SystemTime::now(), true)?;
+    Ok((msg.formatted(), id))
+}
+
 /// Verschickt die Mail und gibt die fertige Fassung (mit Blindkopie-Zeile)
 /// für den Ordner „Gesendet“ zurück.
 pub fn send(server: &Server, m: &Outgoing) -> Result<Vec<u8>, String> {

@@ -291,6 +291,8 @@ function renderFolders() {
 }
 
 async function openFolder(id) {
+  // Angefangene Mail beiseitelegen (bleibt links unter „In Arbeit“)
+  if (S.compose) { parkCompose(); $("read").innerHTML = ""; }
   S.folder = id;
   S.keepShown.clear();
   S.opened = null;
@@ -602,6 +604,8 @@ let openToken = 0;
 async function openMail(k) {
   const m = find(k);
   if (!m || !leaveCompose()) return;
+  // Entwürfe öffnen sich zum Weiterschreiben
+  if (S.folders.find((f) => f.id === m.folder)?.role === "drafts") { S.sel = k; return openServerDraft(m); }
   S.sel = k; S.opened = k;
   if (!m.seen) { m.seen = true; S.keepShown.add(k); bumpUnread(m.folder, -1); if (S.testMode) S.localSeen.set(k, true); }
   render();

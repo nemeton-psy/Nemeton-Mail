@@ -282,11 +282,20 @@ function openCompose(kind, msg) {
   } else if (msg && kind === "forward") {
     subject = prefixed(msg.subject, /^\s*(fwd?|wg|wtrlt)\s*:/i, "Fwd: ");
     c.fwdAtts = [...msg.attachments];
+  } else if (msg && kind === "draft") {
+    // Entwurf aus „Entwürfe“ weiterschreiben
+    to = msg.to_list; cc = msg.cc_list; c.bcc = msg.bcc_list || [];
+    subject = msg.subject || "";
+    c.quote = false;
+    c.serverDraft = { folder: msg.folder, uid: msg.uid };
+    c.draftAtts = [...msg.attachments];
+    c.fwdAtts = [...msg.attachments];
+    c.inReplyTo = msg.in_reply_to || ""; c.refs = msg.references || "";
   }
   // Absender: die eigene Adresse, an die die Mail ging (z.B. ein Alias).
   let from = load("lastFrom");
   if (msg) {
-    const hit = [...msg.to_list, ...msg.cc_list].find((a) => isMine(a.addr));
+    const hit = (kind === "draft" ? msg.from_list : [...msg.to_list, ...msg.cc_list]).find((a) => isMine(a.addr));
     if (hit) from = hit.addr.toLowerCase();
   }
   if (!from || !isMine(from)) from = S.acc.email.toLowerCase();
@@ -294,7 +303,7 @@ function openCompose(kind, msg) {
   S.opened = "compose";
   render();
   const r = $("read");
-  const title = { new: "Neue Nachricht", reply: "Antworten", all: "Allen antworten", forward: "Weiterleiten" }[kind];
+  const title = { new: "Neue Nachricht", reply: "Antworten", all: "Allen antworten", forward: "Weiterleiten", draft: "Entwurf weiterschreiben" }[kind];
   r.innerHTML = `
     <div class="compose" id="compose">
       <div class="c-head">
@@ -303,6 +312,7 @@ function openCompose(kind, msg) {
           <button type="button" id="c-attach">📎 Anhang</button>
           <input type="file" id="c-file" multiple hidden>
           <span class="c-title"></span>
+          <button type="button" id="c-save" title="In „Entwürfe“ sichern – auch auf dem Handy sichtbar">Als Entwurf sichern</button>
           <button type="button" class="close" id="c-discard">Verwerfen ✕</button>
         </div>
         <div class="c-row" id="c-name-row" hidden><label for="c-name">Dein Name</label>
@@ -351,7 +361,12 @@ function openCompose(kind, msg) {
       const d = document.createElement("div"); d.className = "nm-sig"; d.innerHTML = "<br>" + h; ed0.appendChild(d);
     }
   };
-  setSig();
+  if (kind === "draft") {
+    // Text des Entwurfs übernehmen (Signatur steht schon drin)
+    const doc = new DOMParser().parseFromString(msg.html ? cleanHtml(msg.html) : `<div>${textToHtml(msg.text)}</div>`, "text/html");
+    doc.querySelectorAll(".nemeton-text").forEach((w) => w.replaceWith(...w.childNodes));
+    ed0.innerHTML = doc.body.innerHTML;
+  } else setSig();
   sel.onchange = () => {
     if (sel.value === "+") { $("c-alias").hidden = false; $("c-alias-in").focus(); sel.value = from; }
     else { from = sel.value; store("lastFrom", from); setSig(); }
@@ -374,6 +389,7 @@ function openCompose(kind, msg) {
   document.querySelectorAll("#compose .addrs").forEach(wireField);
   addChips(document.querySelector('#compose .addrs[data-field="to"]'), to);
   addChips(document.querySelector('#compose .addrs[data-field="cc"]'), cc);
+  if (c.bcc?.length) addChips(document.querySelector('#compose .addrs[data-field="bcc"]'), c.bcc);
   $("c-subj").value = subject;
 
   // Schrift
@@ -423,6 +439,7 @@ function openCompose(kind, msg) {
   $("c-qdel").onclick = () => { c.quote = false; $("c-quote").hidden = true; markDirty(); };
 
   $("c-send").onclick = sendCompose;
+  $("c-save").onclick = saveServerDraft;
   $("c-discard").onclick = discardCompose;
 
   if (!S.acc.name) $("c-name").focus();
@@ -481,7 +498,7 @@ function renderAtts() {
     const x = document.createElement("button"); x.type = "button"; x.textContent = "×"; x.title = "Entfernen"; x.onclick = () => { onRemove(); markDirty(); renderAtts(); };
     s.append(t, x); box.appendChild(s);
   };
-  c.fwdAtts.forEach((n, i) => add(n, () => c.fwdAtts.splice(i, 1), "Anhang der weitergeleiteten Mail"));
+  c.fwdAtts.forEach((n, i) => add(n, () => c.fwdAtts.splice(i, 1), c.serverDraft ? "Anhang des Entwurfs" : "Anhang der weitergeleiteten Mail"));
   c.files.forEach((f, i) => add(`${f.name} (${fmtSize(f.size)})`, () => c.files.splice(i, 1)));
   box.hidden = !box.children.length;
 }
@@ -554,29 +571,68 @@ async function sendCompose() {
       await invoke("save_identity", { name, aliases: S.acc.aliases || [] });
       S.acc = await invoke("get_account");
     }
-    const attachments = [];
-    for (const f of c.files) attachments.push({ name: f.name, mime: f.type || "application/octet-stream", data: await fileToBase64(f) });
     const msg = c.msg;
-    const isReply = msg && (c.kind === "reply" || c.kind === "all");
-    const draft = {
-      from: fromSel,
-      to: to.map(addrString), cc: cc.map(addrString), bcc: bcc.map(addrString),
-      subject: subj, html, text, attachments,
-      in_reply_to: isReply ? msg.message_id || null : null,
-      references: isReply ? [msg.references, msg.message_id].filter(Boolean).join(" ") || null : null,
-      forward: msg && c.kind === "forward" && msg.attachments.length ? { folder: msg.folder, uid: msg.uid } : null,
-      forward_skip: msg && c.kind === "forward" ? msg.attachments.filter((n) => !c.fwdAtts.includes(n)) : null,
-      answered: isReply ? { folder: msg.folder, uid: msg.uid } : null,
-    };
+    const draft = await draftPayload(c, { from: fromSel, to, cc, bcc, subject: subj, html, text });
     const result = await invoke("send_mail", { draft });
     rememberAddresses(all);
     dropDraft(c);
     toast(result);
     if (S.compose === c || !S.compose) afterCompose(S.compose === c ? msg : null); else renderDrafts();
-    if (!S.testMode) loadFolders();
+    loadFolders();
+    if (c.serverDraft && S.folder === c.serverDraft.folder) reloadList({ quiet: true });
   } catch (err) {
     toast(String(err), true);
     c.sending = false; btn.disabled = false; btn.textContent = "Senden";
+  }
+}
+
+// Was an den Server geht – beim Senden und beim Sichern als Entwurf gleich.
+async function draftPayload(c, { from, to, cc, bcc, subject, html, text }) {
+  const attachments = [];
+  for (const f of c.files) attachments.push({ name: f.name, mime: f.type || "application/octet-stream", data: await fileToBase64(f) });
+  const msg = c.msg;
+  const isReply = msg && (c.kind === "reply" || c.kind === "all");
+  // Anhänge kommen aus dem gesicherten Entwurf oder aus der weitergeleiteten Mail.
+  let src = null, srcAtts = [];
+  if (c.serverDraft) { src = c.serverDraft; srcAtts = c.draftAtts || []; }
+  else if (msg && c.kind === "forward") { src = { folder: msg.folder, uid: msg.uid }; srcAtts = msg.attachments; }
+  return {
+    from,
+    to: to.map(addrString), cc: cc.map(addrString), bcc: bcc.map(addrString),
+    subject, html, text, attachments,
+    in_reply_to: isReply ? msg.message_id || null : c.inReplyTo || null,
+    references: isReply ? [msg.references, msg.message_id].filter(Boolean).join(" ") || null : c.refs || null,
+    forward: src && srcAtts.length && c.fwdAtts.length ? src : null,
+    forward_skip: src ? srcAtts.filter((n) => !c.fwdAtts.includes(n)) : null,
+    answered: isReply ? { folder: msg.folder, uid: msg.uid } : null,
+    drop_draft: c.serverDraft || null,
+  };
+}
+
+// Sichert die Mail im Ordner „Entwürfe“ (ersetzt einen früheren Stand).
+async function saveServerDraft() {
+  const c = S.compose;
+  if (!c || c.sending || c.saving) return;
+  document.querySelectorAll("#compose .addrs input").forEach(commitInput);
+  const btn = $("c-save");
+  c.saving = true; btn.disabled = true; btn.textContent = "Wird gesichert …";
+  try {
+    const { html, text } = buildBodies();
+    const draft = await draftPayload(c, { from: $("c-from").value, to: chipsOf("to"), cc: chipsOf("cc"), bcc: chipsOf("bcc"), subject: $("c-subj").value.trim(), html, text });
+    const saved = await invoke("save_draft", { draft });
+    // Ab jetzt stecken alle Anhänge im gesicherten Entwurf.
+    const names = [...c.fwdAtts, ...c.files.map((f) => f.name)];
+    c.serverDraft = saved; c.draftAtts = names; c.fwdAtts = [...names]; c.files = [];
+    c.dirty = false;
+    renderAtts(); saveDrafts(); renderDrafts();
+    toast("Als Entwurf gesichert. Du findest ihn im Ordner „Entwürfe“, auch auf dem Handy.");
+    if (S.folder === saved.folder) reloadList({ quiet: true });
+    refreshFoldersSoon();
+  } catch (err) {
+    toast("Entwurf konnte nicht gesichert werden: " + err, true);
+  } finally {
+    c.saving = false;
+    if (btn.isConnected) { btn.disabled = false; btn.textContent = "Als Entwurf sichern"; }
   }
 }
 

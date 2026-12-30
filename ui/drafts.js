@@ -17,6 +17,7 @@ function snapshotLive(c) {
     to: chips("to"), cc: chips("cc"), bcc: chips("bcc"),
     subject: $("c-subj").value, html: $("c-edit").innerHTML, from: $("c-from").value,
     nfiles: c.files.length,
+    serverDraft: c.serverDraft || null, draftAtts: c.draftAtts || null, inReplyTo: c.inReplyTo || "", refs: c.refs || "",
   };
   return c.data;
 }
@@ -73,9 +74,13 @@ function restoreSaved(d) {
   const c = S.compose;
   c.id = d.id; c.started = data.started || c.started; c.dirty = true;
   c.fwdAtts = data.fwdAtts || c.fwdAtts;
+  if (data.serverDraft) { c.serverDraft = data.serverDraft; c.draftAtts = data.draftAtts || []; }
+  if (data.inReplyTo) c.inReplyTo = data.inReplyTo;
+  if (data.refs) c.refs = data.refs;
   const field = (f) => document.querySelector(`#compose .addrs[data-field="${f}"]`);
   field("to").querySelectorAll(".chip").forEach((x) => x.remove());
   field("cc").querySelectorAll(".chip").forEach((x) => x.remove());
+  field("bcc").querySelectorAll(".chip").forEach((x) => x.remove());
   addChips(field("to"), data.to || []);
   addChips(field("cc"), data.cc || []);
   addChips(field("bcc"), data.bcc || []);
@@ -90,13 +95,27 @@ function restoreSaved(d) {
   focusStart($("c-edit"));
 }
 
+// Eine Mail aus „Entwürfe“ zum Weiterschreiben öffnen. Ist sie schon
+// in Arbeit, geht es dort weiter.
+async function openServerDraft(m) {
+  const same = (r) => r && r.folder === m.folder && r.uid === m.uid;
+  const have = S.drafts.find((d) => same(d.serverDraft) || same(d.data?.serverDraft));
+  if (have) return resumeDraft(have.id);
+  const token = ++openToken;
+  try {
+    const msg = await invoke("get_message", { folder: m.folder, uid: m.uid });
+    if (token !== openToken) return;
+    openCompose("draft", msg);
+  } catch (err) { toast("Der Entwurf konnte nicht geladen werden: " + err, true); }
+}
+
 /* ---------- Liste „In Arbeit“ links ---------- */
 function draftLabel(d) {
   const data = d === S.compose ? snapshotLive(d) : d.data || {};
   const subj = (data.subject || "").trim();
   const to = (data.to || [])[0];
   const who = to ? splitAddr(to).name || splitAddr(to).addr : "";
-  const kind = { reply: "Antwort", all: "Antwort", forward: "Weiterleitung" }[d.kind || data.kind] || "Neue Nachricht";
+  const kind = { reply: "Antwort", all: "Antwort", forward: "Weiterleitung", draft: "Entwurf" }[d.kind || data.kind] || "Neue Nachricht";
   return { title: subj || kind, sub: who ? "An " + who : "noch ohne Empfänger" };
 }
 function renderDrafts() {

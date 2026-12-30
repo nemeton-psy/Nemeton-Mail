@@ -226,17 +226,16 @@ struct Draft {
     forward_skip: Option<Vec<String>>,
     /// Beim Antworten: diese Mail als „beantwortet“ markieren.
     answered: Option<MsgRef>,
+    /// Weiterbearbeiteter Entwurf aus „Entwürfe“: nach dem Senden
+    /// bzw. erneuten Sichern löschen.
+    #[serde(default)]
+    drop_draft: Option<MsgRef>,
 }
 
-/// Verschickt eine Mail. Im Testmodus geht sie nur an dich selbst
-/// (mit dem Hinweis, an wen sie eigentlich gegangen wäre), und auf dem
-/// Server wird sonst nichts geändert.
-#[tauri::command]
-async fn send_mail(app: tauri::AppHandle, draft: Draft) -> Result<String, String> {
+/// Baut aus dem, was im Schreibbereich steht, die fertige Mail
+/// (samt Anhängen einer weitergeleiteten Mail bzw. eines Entwurfs).
+async fn outgoing(app: &tauri::AppHandle, acc: &AccountFile, draft: &Draft) -> Result<smtp::Outgoing, String> {
     use base64::Engine;
-    let acc = load_account(&app).ok_or("Noch kein Konto eingerichtet.")?;
-    let pw = password_for(&acc.email)?;
-    let test = false;
     // Absender muss eine deiner Adressen sein.
     let from_addr = draft.from.trim().to_lowercase();
     if from_addr != acc.email.to_lowercase() && !acc.aliases.iter().any(|a| *a == from_addr) {
@@ -247,46 +246,38 @@ async fn send_mail(app: tauri::AppHandle, draft: Draft) -> Result<String, String
         lettre::message::Mailbox::new(Some(shown), from_addr.parse().map_err(|_| "Ungültige Absenderadresse.")?)
     };
     let parse = |l: &[String]| l.iter().filter(|s| !s.trim().is_empty()).map(|s| smtp::mailbox(s)).collect::<Result<Vec<_>, _>>();
-    let (mut to, mut cc, mut bcc) = (parse(&draft.to)?, parse(&draft.cc)?, parse(&draft.bcc)?);
-    let mut subject = draft.subject.clone();
-    let (mut html, mut text) = (draft.html.clone(), draft.text.clone());
-    if test {
-        let list = |l: &[lettre::message::Mailbox]| l.iter().map(|m| m.to_string()).collect::<Vec<_>>().join(", ");
-        let note = format!(
-            "Testmodus: Diese Mail ging nur an dich. Eigentlich an: {}{}{}",
-            list(&to),
-            if cc.is_empty() { String::new() } else { format!(" · Kopie: {}", list(&cc)) },
-            if bcc.is_empty() { String::new() } else { format!(" · Blindkopie: {}", list(&bcc)) }
-        );
-        if to.is_empty() && cc.is_empty() && bcc.is_empty() {
-            return Err("Bitte mindestens einen Empfänger eintragen.".into());
-        }
-        let esc = note.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-        html = format!("<div style=\"background:#fff3c4;border:1px solid #e0c060;padding:6px 10px;margin-bottom:12px;font-family:sans-serif;font-size:13px\">{esc}</div>{html}");
-        text = format!("[{note}]\n\n{text}");
-        subject = format!("[Test] {subject}");
-        to = vec![smtp::mailbox(&acc.email)?];
-        cc.clear();
-        bcc.clear();
-    }
+    let (to, cc, bcc) = (parse(&draft.to)?, parse(&draft.cc)?, parse(&draft.bcc)?);
     let mut attachments = Vec::new();
     for a in &draft.attachments {
         let data = base64::engine::general_purpose::STANDARD.decode(a.data.as_bytes()).map_err(|_| format!("Anhang „{}“ ist beschädigt.", a.name))?;
         attachments.push(smtp::OutAttachment { name: a.name.clone(), mime: a.mime.clone(), data });
     }
-    if let Some(f) = draft.forward {
+    if let Some(f) = &draft.forward {
         let skip = draft.forward_skip.clone().unwrap_or_default();
-        let list = blocking(app.clone(), move |c| c.attachments(&f.folder, f.uid)).await?;
+        let (folder, uid) = (f.folder.clone(), f.uid);
+        let list = blocking(app.clone(), move |c| c.attachments(&folder, uid)).await?;
         for a in list.into_iter().filter(|a| !skip.contains(&a.name)) {
             attachments.push(smtp::OutAttachment { name: a.name, mime: a.mime, data: a.data });
         }
     }
-    let out = smtp::Outgoing {
-        from, to, cc, bcc, subject, html, text,
+    Ok(smtp::Outgoing {
+        from, to, cc, bcc,
+        subject: draft.subject.clone(),
+        html: draft.html.clone(),
+        text: draft.text.clone(),
         in_reply_to: draft.in_reply_to.clone(),
         references: draft.references.clone(),
         attachments,
-    };
+    })
+}
+
+/// Verschickt eine Mail, legt eine Kopie in „Gesendet“ ab und löscht
+/// einen weiterbearbeiteten Entwurf.
+#[tauri::command]
+async fn send_mail(app: tauri::AppHandle, draft: Draft) -> Result<String, String> {
+    let acc = load_account(&app).ok_or("Noch kein Konto eingerichtet.")?;
+    let pw = password_for(&acc.email)?;
+    let out = outgoing(&app, &acc, &draft).await?;
     let server = smtp::Server {
         host: if acc.smtp_host.is_empty() { acc.host.clone() } else { acc.smtp_host.clone() },
         port: acc.smtp_port,
@@ -294,15 +285,17 @@ async fn send_mail(app: tauri::AppHandle, draft: Draft) -> Result<String, String
         password: pw,
     };
     let raw = tauri::async_runtime::spawn_blocking(move || smtp::send(&server, &out)).await.map_err(|e| e.to_string())??;
-    if test {
-        return Ok("Testmodus: Die Mail ging nur an dich selbst.".into());
-    }
-    // Kopie in „Gesendet“ ablegen und die beantwortete Mail markieren.
+    // Kopie in „Gesendet“ ablegen, die beantwortete Mail markieren und
+    // den Entwurf entfernen.
     let answered = draft.answered;
+    let dropped = draft.drop_draft;
     let saved = blocking(app, move |c| {
         let sent = c.folder_names()?.into_iter().find(|f| f.role == "sent").map(|f| f.id);
         if let Some(r) = &answered {
             let _ = c.set_answered(&r.folder, r.uid);
+        }
+        if let Some(d) = &dropped {
+            let _ = c.drop_draft(&d.folder, d.uid);
         }
         match &sent {
             Some(s) => c.append(s, &raw).map(|_| true),
@@ -314,6 +307,32 @@ async fn send_mail(app: tauri::AppHandle, draft: Draft) -> Result<String, String
         Ok(true) => "Gesendet.".into(),
         _ => "Gesendet. Die Kopie im Ordner „Gesendet“ konnte aber nicht abgelegt werden.".into(),
     })
+}
+
+#[derive(Serialize)]
+struct SavedDraft {
+    folder: String,
+    uid: u32,
+}
+
+/// Sichert die Mail als Entwurf im Ordner „Entwürfe“ (auch auf dem Handy
+/// sichtbar). Ein vorheriger Stand desselben Entwurfs wird ersetzt.
+#[tauri::command]
+async fn save_draft(app: tauri::AppHandle, draft: Draft) -> Result<SavedDraft, String> {
+    let acc = load_account(&app).ok_or("Noch kein Konto eingerichtet.")?;
+    let out = outgoing(&app, &acc, &draft).await?;
+    let (raw, mid) = smtp::draft(&out)?;
+    let old = draft.drop_draft;
+    blocking(app, move |c| {
+        let (folder, uid) = c.save_draft(&raw, &mid)?;
+        if let Some(o) = &old {
+            if !(o.folder == folder && o.uid == uid) {
+                let _ = c.drop_draft(&o.folder, o.uid);
+            }
+        }
+        Ok(SavedDraft { folder, uid })
+    })
+    .await
 }
 
 
@@ -691,6 +710,7 @@ pub fn run() {
             save_attachment,
             save_identity,
             send_mail,
+            save_draft,
             list_folders,
             list_messages,
             get_message,

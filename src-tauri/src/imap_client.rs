@@ -75,6 +75,9 @@ pub struct FullMessage {
     pub reply_to: Vec<Addr>,
     pub to_list: Vec<Addr>,
     pub cc_list: Vec<Addr>,
+    /// Nur bei Entwürfen und gesendeten Mails vorhanden.
+    pub bcc_list: Vec<Addr>,
+    pub in_reply_to: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -331,6 +334,8 @@ impl MailClient {
             reply_to: header_addrs(h, "Reply-To"),
             to_list: header_addrs(h, "To"),
             cc_list: header_addrs(h, "Cc"),
+            bcc_list: header_addrs(h, "Bcc"),
+            in_reply_to: h.get_first_value("In-Reply-To").unwrap_or_default().trim().to_string(),
         };
         collect_parts(&parsed, &mut msg);
         Ok(msg)
@@ -361,6 +366,40 @@ impl MailClient {
         }
         self.session.append_with_flags(folder, raw, &[Flag::Seen]).map_err(err)?;
         self.selected = None;
+        Ok(())
+    }
+
+    /// Legt einen Entwurf im Ordner „Entwürfe“ ab (legt den Ordner bei Bedarf
+    /// an) und gibt Ordner und Nummer des neuen Entwurfs zurück.
+    pub fn save_draft(&mut self, raw: &[u8], mid: &str) -> Result<(String, u32), String> {
+        if self.read_only {
+            return Err(READ_ONLY_MSG.into());
+        }
+        let folder = match self.folder_names()?.into_iter().find(|f| f.role == "drafts") {
+            Some(f) => f.id,
+            None => {
+                let _ = self.session.create("Drafts");
+                let _ = self.session.subscribe("Drafts");
+                "Drafts".to_string()
+            }
+        };
+        self.session.append_with_flags(&folder, raw, &[Flag::Seen, Flag::Draft]).map_err(err)?;
+        self.selected = None;
+        self.select(&folder)?;
+        let q = format!("HEADER Message-ID \"{}\"", mid.replace('\\', "").replace('"', ""));
+        let uid = self.session.uid_search(&q).map_err(err)?.into_iter().max().unwrap_or(0);
+        Ok((folder, uid))
+    }
+
+    /// Löscht einen Entwurf endgültig (nicht in den Papierkorb).
+    pub fn drop_draft(&mut self, folder: &str, uid: u32) -> Result<(), String> {
+        if self.read_only {
+            return Err(READ_ONLY_MSG.into());
+        }
+        self.select(folder)?;
+        let id = uid.to_string();
+        self.session.uid_store(&id, "+FLAGS.SILENT (\\Deleted)").map_err(err)?;
+        self.session.uid_expunge(&id).map_err(err)?;
         Ok(())
     }
 

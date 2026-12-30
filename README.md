@@ -47,6 +47,7 @@ Die App gleicht sich jede Minute mit dem Server ab und sofort, wenn du ins Fenst
 - **Adressbuch** (📇 oben): jede Adresse, der du schreibst, kommt hinein, dazu einmalig alle aus „Gesendet“. Namen ändern, Adressen entfernen oder hinzufügen
 - **Vorschläge beim Tippen** schon ab dem ersten Buchstaben, passend zu Vorname, Nachname oder Adresse; häufig und kürzlich angeschriebene zuerst. Pfeiltasten und Enter wählen aus
 - **Mehrere Mails gleichzeitig schreiben:** Wechselst du beim Schreiben zu einer anderen Mail, wird die angefangene links unter „In Arbeit“ abgelegt und lässt sich mit einem Klick weiterschreiben. Der Text bleibt auch nach einem Neustart erhalten (selbst hinzugefügte Anhänge nicht)
+- **Entwürfe weiterschreiben:** Doppelklick auf eine Mail im Ordner „Entwürfe“ öffnet sie zum Weiterschreiben, mit Empfängern, Text und Anhängen. „Als Entwurf sichern“ legt die angefangene Mail in „Entwürfe“ ab (auch auf dem Handy sichtbar); nach dem Senden wird der Entwurf entfernt
 - Weitere Absenderadressen (Posteo-Aliasse) im Feld „Von“; beim Antworten wird automatisch die Adresse gewählt, an die die Mail ging
 - Gesendete Mails landen im Ordner „Gesendet“, beantwortete werden als beantwortet markiert
 
