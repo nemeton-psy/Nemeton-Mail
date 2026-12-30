@@ -44,6 +44,9 @@ struct AccountFile {
     /// Weitere Absenderadressen (Aliasse bei Posteo).
     #[serde(default)]
     aliases: Vec<String>,
+    /// Anzeigename je Absenderadresse (leer = `name`).
+    #[serde(default)]
+    names: std::collections::BTreeMap<String, String>,
     /// Postausgangsserver; leer = wie IMAP-Server.
     #[serde(default)]
     smtp_host: String,
@@ -151,7 +154,7 @@ async fn save_account(
     keyring::Entry::new(KEYRING_SERVICE, &email)
         .and_then(|e| e.set_password(&password))
         .map_err(|e| format!("Passwort konnte nicht im Schlüsselbund gespeichert werden: {e}"))?;
-    let file = AccountFile { email, host, port, test_mode: false, name: String::new(), aliases: vec![], smtp_host: String::new(), smtp_port: 465 };
+    let file = AccountFile { email, host, port, test_mode: false, name: String::new(), aliases: vec![], names: Default::default(), smtp_host: String::new(), smtp_port: 465 };
     std::fs::write(account_path(&app)?, serde_json::to_string_pretty(&file).unwrap())
         .map_err(|e| e.to_string())?;
     *state.client.lock().unwrap() = Some(client);
@@ -165,9 +168,21 @@ fn write_account(app: &tauri::AppHandle, acc: &AccountFile) -> Result<(), String
 
 /// Speichert deinen Namen und deine weiteren Absenderadressen.
 #[tauri::command]
-fn save_identity(app: tauri::AppHandle, name: String, aliases: Vec<String>) -> Result<(), String> {
+fn save_identity(
+    app: tauri::AppHandle,
+    name: String,
+    aliases: Vec<String>,
+    names: Option<std::collections::BTreeMap<String, String>>,
+) -> Result<(), String> {
     let mut acc = load_account(&app).ok_or("Noch kein Konto eingerichtet.")?;
     acc.name = name.trim().to_string();
+    if let Some(n) = names {
+        acc.names = n
+            .into_iter()
+            .map(|(k, v)| (k.trim().to_lowercase(), v.trim().replace(['"', '<', '>', '\r', '\n'], "")))
+            .filter(|(k, v)| !k.is_empty() && !v.is_empty())
+            .collect();
+    }
     let mut list: Vec<String> = Vec::new();
     for a in aliases {
         let a = a.trim().to_lowercase();
@@ -227,8 +242,9 @@ async fn send_mail(app: tauri::AppHandle, draft: Draft) -> Result<String, String
     if from_addr != acc.email.to_lowercase() && !acc.aliases.iter().any(|a| *a == from_addr) {
         return Err("Diese Absenderadresse ist nicht eingerichtet.".into());
     }
-    let from = if acc.name.is_empty() { smtp::mailbox(&from_addr)? } else {
-        lettre::message::Mailbox::new(Some(acc.name.clone()), from_addr.parse().map_err(|_| "Ungültige Absenderadresse.")?)
+    let shown = acc.names.get(&from_addr).cloned().unwrap_or_else(|| acc.name.clone());
+    let from = if shown.is_empty() { smtp::mailbox(&from_addr)? } else {
+        lettre::message::Mailbox::new(Some(shown), from_addr.parse().map_err(|_| "Ungültige Absenderadresse.")?)
     };
     let parse = |l: &[String]| l.iter().filter(|s| !s.trim().is_empty()).map(|s| smtp::mailbox(s)).collect::<Result<Vec<_>, _>>();
     let (mut to, mut cc, mut bcc) = (parse(&draft.to)?, parse(&draft.cc)?, parse(&draft.bcc)?);
@@ -534,6 +550,12 @@ async fn sort_ads(app: tauri::AppHandle, folder: String, uids: Vec<u32>) -> Resu
     blocking(app, move |c| c.move_many(&folder, &uids, "Werbung")).await
 }
 
+/// Adressen aus „Gesendet“ fürs Adressbuch (läuft im Hintergrund).
+#[tauri::command]
+async fn sent_addresses(app: tauri::AppHandle) -> Result<Vec<imap_client::AddrUse>, String> {
+    blocking_bg(app, |c| c.sent_addresses()).await
+}
+
 #[tauri::command]
 async fn search(app: tauri::AppHandle, query: String, folder: Option<String>) -> Result<Vec<Summary>, String> {
     blocking(app, move |c| c.search(&query, folder.as_deref())).await
@@ -676,6 +698,7 @@ pub fn run() {
             delete_message,
             move_message,
             search,
+            sent_addresses,
             sort_ads,
             mark_all_read,
             move_messages,

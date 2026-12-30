@@ -365,3 +365,46 @@ body[data-view="bottom"] #split-read { display: block; top: auto; bottom: -4px; 
 .set-row { display: flex; align-items: center; gap: .7em; margin-top: .4em; }
 .set-row button { font: inherit; font-size: .9em; border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: .4em; padding: .3em .8em; cursor: pointer; }
 #alias-text { width: 100%; box-sizing: border-box; }
+
+/* In Arbeit: angefangene Mails links */
+.drafts { display: flex; flex-direction: column; gap: .15em; margin-bottom: .4em; }
+.drafts h2 { margin-top: 0; }
+.draft { display: flex; align-items: center; gap: .55em; padding: .45em .6em; border-radius: .5em; border: 1px dashed var(--line-strong); background: var(--panel); cursor: pointer; text-align: left; width: 100%; color: var(--fg); font: inherit; }
+.draft:hover { background: var(--accent-soft); }
+.draft.on { border-style: solid; border-color: var(--accent); background: var(--sel); }
+.draft .ini { color: var(--accent); }
+.draft .dl { display: flex; flex-direction: column; min-width: 0; }
+.draft .dl b, .draft .dl small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.draft .dl b { font-weight: 600; font-size: .92em; }
+.draft .dl small { color: var(--muted); font-size: .78em; }
+@media (max-width: 1000px) { .draft .dl { display: none; } .draft { justify-content: center; width: 2.6em; padding: .5em 0; } }
+
+/* Vorschläge beim Tippen einer Adresse */
+.sugbox { position: fixed; z-index: 60; background: var(--panel); color: var(--fg); border: 1px solid var(--line-strong); border-radius: .5em; box-shadow: 0 10px 30px rgb(0 0 0 / .18); padding: .25em; max-width: 34rem; }
+.sug { display: flex; align-items: baseline; gap: .6em; padding: .4em .6em; border-radius: .35em; cursor: pointer; white-space: nowrap; }
+.sug b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.sug span { color: var(--muted); font-size: .9em; overflow: hidden; text-overflow: ellipsis; }
+.sug small { margin-left: auto; color: var(--faint); font-size: .75em; padding-left: .8em; }
+.sug.on, .sug:hover { background: var(--accent-soft); }
+
+/* Namen je Absenderadresse */
+.name-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: .6em; align-items: center; margin-bottom: .35em; font-size: .9em; }
+.name-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.name-row input { font: inherit; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); border-radius: .4em; padding: .3em .5em; min-width: 0; }
+
+/* Adressbuch */
+.dlg.abook { width: min(46rem, 100%); max-height: 86vh; display: flex; flex-direction: column; }
+.ab-head { display: flex; align-items: center; gap: .8em; }
+.ab-head h4 { margin: 0; }
+.ab-close { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 1.1em; cursor: pointer; }
+.dlg.abook .ab-q { margin: .8em 0 .6em; }
+.ab-list { overflow-y: auto; flex: 1; min-height: 8em; border-top: 1px solid var(--line); }
+.ab-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 4.5em auto auto; gap: .5em; align-items: center; padding: .3em 0; border-bottom: 1px solid var(--line); font-size: .9em; }
+.ab-row input { margin: 0 !important; padding: .25em .45em !important; }
+.ab-addr-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ab-row small { color: var(--faint); text-align: right; }
+.ab-row button, .ab-add button, .ab-foot button { font: inherit; font-size: .85em; border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: .4em; padding: .2em .6em; cursor: pointer; }
+.ab-row .danger-t { color: var(--danger); }
+.ab-add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: .5em; margin-top: .7em; align-items: center; }
+.ab-add input { margin: 0 !important; }
+.ab-foot { display: flex; gap: .8em; align-items: center; margin-top: .7em; flex-wrap: wrap; }

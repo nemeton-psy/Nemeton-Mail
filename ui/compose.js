@@ -25,6 +25,9 @@ function myAddresses() {
   return a.map((x) => x.toLowerCase());
 }
 const isMine = (addr) => myAddresses().includes(String(addr || "").toLowerCase());
+// So sehen Empfänger diese Absenderadresse.
+function shownName(addr) { const k = String(addr || "").toLowerCase(); return (S.acc?.names || {})[k] || S.acc?.name || ""; }
+function fromLabel(addr) { const n = shownName(addr); return n ? `${n} <${addr}>` : addr; }
 
 /* ---------- Signatur ---------- */
 function sigFor(addr) {
@@ -54,6 +57,15 @@ $("btn-settings").addEventListener("click", fillSigUI);
 /* ---------- Absenderadressen (Aliasse) in den Einstellungen ---------- */
 function fillAliasUI() {
   if (!S.acc) return;
+  const box = $("names-box"); box.innerHTML = "";
+  const row = (label, value, addr, ph) => {
+    const r = document.createElement("label"); r.className = "name-row";
+    const t = document.createElement("span"); t.textContent = label;
+    const i = document.createElement("input"); i.value = value; i.placeholder = ph; i.dataset.addr = addr; i.maxLength = 80;
+    r.append(t, i); box.appendChild(r);
+  };
+  row("Name (für alle)", S.acc.name || "", "*", "z.B. Patrick Rammelt");
+  for (const a of [S.acc.email, ...(S.acc.aliases || [])]) row(a, (S.acc.names || {})[a.toLowerCase()] || "", a.toLowerCase(), S.acc.name ? `wie oben: ${S.acc.name}` : "Name für diese Adresse");
   $("alias-text").value = (S.acc.aliases || []).join("\n");
   $("alias-info").textContent = (S.acc.aliases || []).length ? `${(S.acc.aliases || []).length} gespeichert` : "";
 }
@@ -64,35 +76,19 @@ $("alias-save").onclick = async () => {
   const good = [...new Set(parts.filter(validAddr))].filter((a) => a !== S.acc.email.toLowerCase());
   if (bad.length) { toast("Diese Adressen sehen nicht richtig aus: " + bad.join(", "), true); return; }
   try {
-    await invoke("save_identity", { name: S.acc.name || "", aliases: good });
+    const names = {}; let name = S.acc.name || "";
+    for (const i of $("names-box").querySelectorAll("input")) {
+      const v = i.value.trim();
+      if (i.dataset.addr === "*") name = v; else if (v) names[i.dataset.addr] = v;
+    }
+    await invoke("save_identity", { name, aliases: good, names });
     S.acc = await invoke("get_account");
     fillAliasUI(); fillSigUI();
-    toast(good.length === 1 ? "1 Absenderadresse gespeichert." : `${good.length} Absenderadressen gespeichert.`);
+    toast("Namen und Absenderadressen gespeichert.");
   } catch (err) { toast(String(err), true); }
 };
 
-/* ---------- Adressbuch (Vorschläge beim Tippen) ---------- */
-function knownAddresses() {
-  let saved = [];
-  try { saved = JSON.parse(load("addrbook") || "[]"); } catch {}
-  const set = new Map();
-  for (const s of saved) set.set(s.toLowerCase(), s);
-  for (const m of S.list) if (m.from_addr && !isMine(m.from_addr)) {
-    const v = m.from && m.from !== m.from_addr ? `${m.from} <${m.from_addr}>` : m.from_addr;
-    if (!set.has(m.from_addr.toLowerCase())) set.set(m.from_addr.toLowerCase(), v);
-  }
-  return [...set.values()];
-}
-function rememberAddresses(list) {
-  let saved = [];
-  try { saved = JSON.parse(load("addrbook") || "[]"); } catch {}
-  for (const v of list) {
-    const a = splitAddr(v).addr.toLowerCase();
-    saved = saved.filter((s) => splitAddr(s).addr.toLowerCase() !== a);
-    saved.unshift(v);
-  }
-  store("addrbook", JSON.stringify(saved.slice(0, 500)));
-}
+// Adressbuch und Vorschläge: siehe abook.js
 
 /* ---------- Adressen ---------- */
 // "Max Muster <max@x.de>" → {name, addr}
@@ -168,6 +164,7 @@ function commitInput(input) {
 }
 function wireField(field) {
   const input = field.querySelector("input");
+  wireSuggest(input);
   field.addEventListener("click", (e) => { if (e.target === field) input.focus(); });
   input.addEventListener("keydown", (e) => {
     if ((e.key === "Enter" || e.key === "," || e.key === ";" || (e.key === "Tab" && input.value.trim())) && !e.isComposing) {
@@ -243,17 +240,14 @@ function forwardHeader(msg) {
 }
 
 /* ---------- Schreibbereich ---------- */
-function markDirty() { if (S.compose) S.compose.dirty = true; }
+function markDirty() { if (S.compose) { S.compose.dirty = true; saveDraftsSoon(); } }
 
 // Wird aufgerufen, bevor etwas anderes im rechten Bereich erscheinen soll.
-// Gibt false zurück, wenn gerade ungesicherter Text geschrieben wird.
+// Eine angefangene Mail wird beiseitegelegt (links unter „In Arbeit“),
+// eine leere, unberührte einfach geschlossen.
 function leaveCompose() {
   if (!S.compose) return true;
-  if (S.compose.dirty) {
-    toast("Du schreibst gerade eine Mail. Bitte erst senden oder verwerfen.", true);
-    return false;
-  }
-  S.compose = null;
+  parkCompose();
   return true;
 }
 
@@ -273,9 +267,10 @@ function uniqAddrs(list) {
 
 // kind: "new" | "reply" | "all" | "forward"
 function openCompose(kind, msg) {
-  if (S.compose && S.compose.dirty) { toast("Du schreibst gerade eine Mail. Bitte erst senden oder verwerfen.", true); return; }
+  parkCompose();
   ++openToken; // laufendes Laden einer Mail abbrechen
-  const c = S.compose = { kind, msg: msg || null, dirty: false, files: [], fwdAtts: [], quote: kind !== "new" };
+  const c = S.compose = { id: newDraftId(), kind, msg: msg || null, dirty: false, files: [], fwdAtts: [], quote: kind !== "new", started: Date.now() };
+  S.drafts.push(c);
   let to = [], cc = [], subject = "";
   if (msg && (kind === "reply" || kind === "all")) {
     const fromMe = msg.from_list.length && msg.from_list.every((a) => isMine(a.addr));
@@ -314,9 +309,9 @@ function openCompose(kind, msg) {
           <input id="c-name" placeholder="So sehen Empfänger dich, z.B. Patrick Muster"></div>
         <div class="c-row"><label for="c-from">Von</label><div class="c-from-box"><select id="c-from"></select>
           <span class="c-alias" id="c-alias" hidden><input id="c-alias-in" type="email" placeholder="weitere@adresse.de"><button type="button" id="c-alias-ok">Hinzufügen</button></span></div></div>
-        <div class="c-row"><label>An</label><div class="addrs" data-field="to"><input list="addrbook" aria-label="An"></div></div>
-        <div class="c-row"><label>Kopie</label><div class="addrs" data-field="cc"><input list="addrbook" aria-label="Kopie (CC)"></div></div>
-        <div class="c-row"><label>Blindkopie</label><div class="addrs" data-field="bcc"><input list="addrbook" aria-label="Blindkopie (BCC)"></div></div>
+        <div class="c-row"><label>An</label><div class="addrs" data-field="to"><input aria-label="An"></div></div>
+        <div class="c-row"><label>Kopie</label><div class="addrs" data-field="cc"><input aria-label="Kopie (CC)"></div></div>
+        <div class="c-row"><label>Blindkopie</label><div class="addrs" data-field="bcc"><input aria-label="Blindkopie (BCC)"></div></div>
         <div class="c-row"><label for="c-subj">Betreff</label><input id="c-subj"></div>
         <div class="c-atts" id="c-atts"></div>
       </div>
@@ -336,7 +331,6 @@ function openCompose(kind, msg) {
           <iframe sandbox="allow-same-origin" title="Zitierte Nachricht"></iframe>
         </div>
       </div>
-      <datalist id="addrbook"></datalist>
     </div>`;
   r.querySelector(".c-title").textContent = title;
   $("c-name-row").hidden = !!S.acc.name;
@@ -344,7 +338,7 @@ function openCompose(kind, msg) {
   // Absender
   const sel = $("c-from");
   for (const a of [S.acc.email, ...(S.acc.aliases || [])]) {
-    const o = document.createElement("option"); o.value = a.toLowerCase(); o.textContent = (S.acc.name ? `${S.acc.name} <${a}>` : a); sel.appendChild(o);
+    const o = document.createElement("option"); o.value = a.toLowerCase(); o.textContent = fromLabel(a); sel.appendChild(o);
   }
   const more = document.createElement("option"); more.value = "+"; more.textContent = "Weitere Absenderadresse hinzufügen …"; sel.appendChild(more);
   sel.value = from;
@@ -369,7 +363,7 @@ function openCompose(kind, msg) {
     try {
       await invoke("save_identity", { name: S.acc.name || "", aliases: [...(S.acc.aliases || []), v] });
       S.acc = await invoke("get_account");
-      const o = document.createElement("option"); o.value = v; o.textContent = S.acc.name ? `${S.acc.name} <${v}>` : v;
+      const o = document.createElement("option"); o.value = v; o.textContent = fromLabel(v);
       sel.insertBefore(o, more); sel.value = from = v; store("lastFrom", v);
       $("c-alias").hidden = true; $("c-alias-in").value = "";
       toast("Absenderadresse hinzugefügt. Sie muss bei Posteo als Alias eingerichtet sein.");
@@ -377,8 +371,6 @@ function openCompose(kind, msg) {
   };
 
   // Adressfelder
-  const dl = $("addrbook");
-  for (const v of knownAddresses()) { const o = document.createElement("option"); o.value = v; dl.appendChild(o); }
   document.querySelectorAll("#compose .addrs").forEach(wireField);
   addChips(document.querySelector('#compose .addrs[data-field="to"]'), to);
   addChips(document.querySelector('#compose .addrs[data-field="cc"]'), cc);
@@ -553,18 +545,21 @@ async function sendCompose() {
   const btn = $("c-send");
   c.sending = true; btn.disabled = true; btn.textContent = "Wird gesendet …";
   try {
+    // Alles aus dem Schreibbereich lesen, bevor gewartet wird – man kann
+    // inzwischen schon an einer anderen Mail weiterschreiben.
     const name = $("c-name").value.trim();
+    const fromSel = $("c-from").value;
+    const { html, text } = buildBodies();
     if (!S.acc.name && name) {
       await invoke("save_identity", { name, aliases: S.acc.aliases || [] });
       S.acc = await invoke("get_account");
     }
-    const { html, text } = buildBodies();
     const attachments = [];
     for (const f of c.files) attachments.push({ name: f.name, mime: f.type || "application/octet-stream", data: await fileToBase64(f) });
     const msg = c.msg;
     const isReply = msg && (c.kind === "reply" || c.kind === "all");
     const draft = {
-      from: $("c-from").value,
+      from: fromSel,
       to: to.map(addrString), cc: cc.map(addrString), bcc: bcc.map(addrString),
       subject: subj, html, text, attachments,
       in_reply_to: isReply ? msg.message_id || null : null,
@@ -574,14 +569,14 @@ async function sendCompose() {
       answered: isReply ? { folder: msg.folder, uid: msg.uid } : null,
     };
     const result = await invoke("send_mail", { draft });
-    rememberAddresses(all.map(addrString));
-    S.compose = null;
+    rememberAddresses(all);
+    dropDraft(c);
     toast(result);
-    afterCompose(msg);
+    if (S.compose === c || !S.compose) afterCompose(S.compose === c ? msg : null); else renderDrafts();
     if (!S.testMode) loadFolders();
   } catch (err) {
     toast(String(err), true);
-    if (S.compose) { S.compose.sending = false; btn.disabled = false; btn.textContent = "Senden"; }
+    c.sending = false; btn.disabled = false; btn.textContent = "Senden";
   }
 }
 
@@ -594,7 +589,7 @@ function discardCompose() {
     setTimeout(() => { if (b.isConnected) { delete b.dataset.confirm; b.textContent = "Verwerfen ✕"; } }, 5000);
     return;
   }
-  S.compose = null;
+  dropDraft(c);
   afterCompose(c.msg);
 }
 // Nach Senden oder Verwerfen: zurück zur ursprünglichen Mail, sonst zu.
@@ -602,6 +597,7 @@ function afterCompose(msg) {
   const k = msg && key(msg);
   if (k && find(k)) openMail(k);
   else { S.opened = null; render(); $("read").innerHTML = ""; $("mails").focus(); }
+  renderDrafts();
 }
 
 /* ---------- Eigene Zitate in deiner Schrift anzeigen ---------- */

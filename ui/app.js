@@ -22,6 +22,7 @@ const S = {
   testMode: false,   // den Testmodus gibt es nicht mehr; alles geht an den Server
   hidden: new Set(), // im Testmodus "gelöschte" Mails (nur in der App ausgeblendet)
   localSeen: new Map(), // im Testmodus geänderter Gelesen-Status
+  drafts: [],           // angefangene Mails (auch beiseitegelegte)
   keepShown: new Set(), // bei „Nur ungelesene“: gerade gelesene Mails bleiben sichtbar
   gone: new Map(),      // gelöschte/verschobene Mails → Zeitpunkt (damit sie nicht wieder auftauchen)
 };
@@ -191,6 +192,8 @@ async function showApp() {
   $("app").hidden = false;
   await loadFolders();
   await openFolder("INBOX");
+  // Adressbuch im Hintergrund mit „Gesendet“ abgleichen
+  setTimeout(() => syncAbookFromServer(), 4000);
 }
 
 $("setup-form").addEventListener("submit", async (e) => {
@@ -345,7 +348,7 @@ function isAd(m) {
   const addr = String(m.from_addr || "").toLowerCase();
   if (!addr || loadSet("adKeep").has(addr)) return false;
   if (typeof isMine === "function" && isMine(addr)) return false;
-  try { if (JSON.parse(load("addrbook") || "[]").some((x) => x.toLowerCase().includes("<" + addr + ">") || x.toLowerCase() === addr)) return false; } catch {}
+  try { const e = abook()[addr]; if (e && e.count > 0 && !e.deleted) return false; } catch {}
   return m.bulk || loadSet("adSenders").has(addr) || loadSet("adDomains").has(domainOf(addr));
 }
 const adsOn = () => load("adsOn") === "1";
@@ -842,7 +845,7 @@ $("read").addEventListener("wheel", (e) => {
 if (window.ResizeObserver) new ResizeObserver(() => fitMail()).observe($("read"));
 
 function closeMail() {
-  if (S.compose) { if (!leaveCompose()) return; $("read").innerHTML = ""; }
+  if (S.compose) { leaveCompose(); $("read").innerHTML = ""; }
   S.opened = null;
   render();
   $("mails").focus();

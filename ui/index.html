@@ -44,6 +44,7 @@
         <span class="a-small" aria-hidden="true">A</span>
         <input id="sz" type="range" min="0.85" max="1.5" step="0.05" value="1">
         <span class="a-big" aria-hidden="true">A</span></label>
+      <button class="tb-btn" id="btn-abook" type="button" title="Alle Adressen, denen du schreibst">📇 Adressbuch</button>
       <button class="tb-btn" id="btn-settings" type="button" aria-expanded="false">⚙ Einstellungen</button>
       <button class="tb-btn" id="btn-logout" type="button">Abmelden</button>
       <span class="tb-ver" id="ver" title="Installierte Version"></span>
@@ -52,6 +53,7 @@
     <div class="body">
       <nav class="side" aria-label="Ordner">
         <button class="new" type="button" id="btn-new" title="Neue Nachricht schreiben">✎ <span class="lbl">Neue Nachricht</span></button>
+        <div class="drafts" id="drafts" hidden></div>
         <div class="folders" id="folders"></div>
         <div class="split" id="split-side" title="Ziehen, um die Ordnerleiste breiter oder schmaler zu machen"></div>
       </nav>
@@ -97,9 +99,12 @@
         <p class="set-note">Neue Kategorien legst du über „+ Kategorie“ über der Mailliste an. Absender ordnest du per Rechtsklick → „Kategorie“ zu oder indem du eine Mail auf eine Kategorie ziehst. Auf dem Server ändert sich dabei nichts.</p>
       </div>
       <div class="set-block">
-        <div class="set-label">Absenderadressen (Posteo-Aliasse)</div>
+        <div class="set-label">Deine Absender: so sehen Empfänger dich</div>
+        <div id="names-box"></div>
+        <p class="set-note">Für jede Adresse kannst du einen eigenen Namen festlegen, z.B. „Patrick Rammelt“. Empfänger sehen dann „Patrick Rammelt &lt;adresse&gt;“. Lässt du ein Feld leer, gilt der Name aus der ersten Zeile.</p>
+        <div class="set-label" style="margin-top:.8em">Weitere Absenderadressen (Posteo-Aliasse)</div>
         <textarea id="alias-text" rows="4" placeholder="eine Adresse pro Zeile&#10;z.B.&#10;shop@posteo.de&#10;verein@posteo.de"></textarea>
-        <div class="set-row"><button type="button" id="alias-save">Adressen speichern</button><span class="set-small" id="alias-info"></span></div>
+        <div class="set-row"><button type="button" id="alias-save">Namen und Adressen speichern</button><span class="set-small" id="alias-info"></span></div>
         <p class="set-note">Hier kannst du alle Aliasse auf einmal eintragen oder einfügen, eine pro Zeile (Komma oder Leerzeichen gehen auch). Sie erscheinen dann beim Schreiben unter „Von“. Jede Adresse muss bei Posteo als Alias eingerichtet sein. Die Liste gilt für dieses Gerät.</p>
       </div>
       <div class="set-block">
@@ -123,6 +128,8 @@
   </div>
   <script src="app.js"></script>
   <script src="compose.js"></script>
+  <script src="abook.js"></script>
+  <script src="drafts.js"></script>
   <script src="folders.js"></script>
   <script src="categories.js"></script>
 </body>

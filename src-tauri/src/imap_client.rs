@@ -83,6 +83,15 @@ pub struct Addr {
     pub addr: String,
 }
 
+/// Eine Adresse aus dem Adressbuch: wie oft und wann zuletzt angeschrieben.
+#[derive(Serialize, Clone)]
+pub struct AddrUse {
+    pub name: String,
+    pub addr: String,
+    pub count: u32,
+    pub last: i64,
+}
+
 /// Ein Anhang mit Inhalt (zum Weiterleiten).
 pub struct AttachmentData {
     pub name: String,
@@ -241,6 +250,55 @@ impl MailClient {
         }
         out.sort_by(|a, b| b.date.cmp(&a.date));
         Ok(out)
+    }
+
+    /// Alle Adressen, an die du je geschrieben hast (aus dem Ordner „Gesendet“),
+    /// mit Anzahl und letztem Datum. Für das Adressbuch.
+    pub fn sent_addresses(&mut self) -> Result<Vec<AddrUse>, String> {
+        let sent: Vec<String> = self.folder_names()?.into_iter().filter(|f| f.role == "sent").map(|f| f.id).collect();
+        let mut map: std::collections::HashMap<String, AddrUse> = std::collections::HashMap::new();
+        for folder in sent {
+            self.selected = None;
+            if self.select(&folder).is_err() {
+                continue;
+            }
+            let uids: Vec<u32> = self.session.uid_search("ALL").map_err(err)?.into_iter().collect();
+            for chunk in uids.chunks(500) {
+                let set = chunk.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+                let fetches = self
+                    .session
+                    .uid_fetch(&set, "(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (TO CC BCC DATE)])")
+                    .map_err(err)?;
+                for f in fetches.iter() {
+                    let raw = header_bytes(f).unwrap_or_default();
+                    let Ok((h, _)) = mailparse::parse_headers(&raw) else { continue };
+                    let date = h
+                        .get_first_value("Date")
+                        .and_then(|d| mailparse::dateparse(&d).ok())
+                        .or_else(|| f.internal_date().map(|d| d.timestamp()))
+                        .unwrap_or(0);
+                    for name in ["To", "Cc", "Bcc"] {
+                        for a in header_addrs(&h, name) {
+                            let k = a.addr.to_lowercase();
+                            if !k.contains('@') {
+                                continue;
+                            }
+                            let e = map.entry(k.clone()).or_insert(AddrUse { name: String::new(), addr: k, count: 0, last: 0 });
+                            e.count += 1;
+                            if date >= e.last {
+                                e.last = date;
+                                if !a.name.is_empty() {
+                                    e.name = a.name.clone();
+                                }
+                            } else if e.name.is_empty() {
+                                e.name = a.name.clone();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(map.into_values().collect())
     }
 
     /// Lädt eine Mail vollständig. Außerhalb des Testmodus markiert das sie auf

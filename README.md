@@ -7,7 +7,7 @@ Ein eigenes, schlankes E-Mail-Programm für macOS und Windows.
 Alles, was du in der App tust (löschen, verschieben, gelesen markieren, Ordner ändern), passiert sofort auf dem Server – genau wie auf dem Handy.
 Die App gleicht sich jede Minute mit dem Server ab und sofort, wenn du ins Fenster zurückkommst. (Den früheren Testmodus gibt es seit Version 0.6 nicht mehr.)
 
-## Was es schon kann (Version 0.8)
+## Was es schon kann (Version 0.9)
 
 - Mit dem eigenen Postfach verbinden (für Posteo voreingestellt). Das Passwort liegt im Schlüsselbund des Computers.
 - Ordner mit Anzahl ungelesener Mails
@@ -43,6 +43,10 @@ Die App gleicht sich jede Minute mit dem Server ab und sofort, wenn du ins Fenst
 - **Mail vergrößern** wie im Browser: Cmd/Strg + Plus, Cmd/Strg + Minus, Cmd/Strg + 0 (zurück). Nur die Mail wird größer, nicht die App
 - **Alle Aliasse auf einmal** in den Einstellungen eintragen (eine Adresse pro Zeile)
 - Nach einem Klick in die geöffnete Mail funktionieren Entf, Pfeiltasten und Rücktaste sofort; markierter Text lässt sich mit Cmd/Strg + C kopieren, Bild-auf/ab blättert in der Mail
+- **Name je Absenderadresse** (⚙ Einstellungen): so sehen Empfänger dich, z.B. „Patrick Rammelt <adresse>“; ein Name für alle oder je Adresse ein eigener
+- **Adressbuch** (📇 oben): jede Adresse, der du schreibst, kommt hinein, dazu einmalig alle aus „Gesendet“. Namen ändern, Adressen entfernen oder hinzufügen
+- **Vorschläge beim Tippen** schon ab dem ersten Buchstaben, passend zu Vorname, Nachname oder Adresse; häufig und kürzlich angeschriebene zuerst. Pfeiltasten und Enter wählen aus
+- **Mehrere Mails gleichzeitig schreiben:** Wechselst du beim Schreiben zu einer anderen Mail, wird die angefangene links unter „In Arbeit“ abgelegt und lässt sich mit einem Klick weiterschreiben. Der Text bleibt auch nach einem Neustart erhalten (selbst hinzugefügte Anhänge nicht)
 - Weitere Absenderadressen (Posteo-Aliasse) im Feld „Von“; beim Antworten wird automatisch die Adresse gewählt, an die die Mail ging
 - Gesendete Mails landen im Ordner „Gesendet“, beantwortete werden als beantwortet markiert
 
